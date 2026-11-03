@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   runApp(const SmartTaskApp());
@@ -7,11 +8,116 @@ void main() {
 const _ink = Color(0xFF202A35);
 const _muted = Color(0xFF84909B);
 const _paper = Color(0xFFF7F8F6);
-const _green = Color(0xFFB7E4C7);
-const _greenDark = Color(0xFF367B59);
+const _pointsPerTask = 10;
 
-class SmartTaskApp extends StatelessWidget {
+class SmartTaskTheme {
+  const SmartTaskTheme({
+    required this.name,
+    required this.color,
+    required this.softColor,
+    required this.price,
+  });
+
+  final String name;
+  final Color color;
+  final Color softColor;
+  final int price;
+}
+
+const _themes = [
+  SmartTaskTheme(
+    name: 'Sage',
+    color: Color(0xFF367B59),
+    softColor: Color(0xFFE9F4EC),
+    price: 0,
+  ),
+  SmartTaskTheme(
+    name: 'Ocean',
+    color: Color(0xFF276678),
+    softColor: Color(0xFFE5F3F8),
+    price: 10,
+  ),
+  SmartTaskTheme(
+    name: 'Sunset',
+    color: Color(0xFFA95742),
+    softColor: Color(0xFFFCEAE4),
+    price: 20,
+  ),
+  SmartTaskTheme(
+    name: 'Violet',
+    color: Color(0xFF6954A1),
+    softColor: Color(0xFFEFEAFA),
+    price: 30,
+  ),
+];
+
+class LocalUserProfile {
+  const LocalUserProfile({required this.name, required this.email});
+
+  final String name;
+  final String email;
+}
+
+class SmartTaskApp extends StatefulWidget {
   const SmartTaskApp({super.key});
+
+  @override
+  State<SmartTaskApp> createState() => _SmartTaskAppState();
+}
+
+class _SmartTaskAppState extends State<SmartTaskApp> {
+  static const _nameKey = 'smarttask.profile.name';
+  static const _emailKey = 'smarttask.profile.email';
+
+  late Future<LocalUserProfile?> _profileLoad;
+  LocalUserProfile? _profile;
+  bool _profileInitialized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _profileLoad = _loadProfile();
+  }
+
+  Future<LocalUserProfile?> _loadProfile() async {
+    final preferences = await SharedPreferences.getInstance();
+    final name = preferences.getString(_nameKey);
+    final email = preferences.getString(_emailKey);
+    if (name == null || name.isEmpty || email == null || email.isEmpty) {
+      return null;
+    }
+    return LocalUserProfile(name: name, email: email);
+  }
+
+  Future<void> _signIn(LocalUserProfile profile) async {
+    final preferences = await SharedPreferences.getInstance();
+    final nameSaved = await preferences.setString(_nameKey, profile.name);
+    final emailSaved = await preferences.setString(_emailKey, profile.email);
+    if (!nameSaved || !emailSaved) {
+      throw StateError('The profile could not be saved on this device.');
+    }
+    if (mounted) {
+      setState(() {
+        _profile = profile;
+        _profileInitialized = true;
+      });
+    }
+  }
+
+  Future<void> _signOut() async {
+    final preferences = await SharedPreferences.getInstance();
+    final nameRemoved = await preferences.remove(_nameKey);
+    final emailRemoved = await preferences.remove(_emailKey);
+    if (!nameRemoved || !emailRemoved) {
+      throw StateError('The local profile could not be signed out.');
+    }
+    if (mounted) {
+      setState(() {
+        _profile = null;
+        _profileInitialized = true;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -22,12 +128,232 @@ class SmartTaskApp extends StatelessWidget {
         useMaterial3: true,
         scaffoldBackgroundColor: _paper,
         colorScheme: ColorScheme.fromSeed(
-          seedColor: _greenDark,
+          seedColor: _themes.first.color,
           surface: _paper,
         ),
         fontFamily: 'Roboto',
       ),
-      home: const TaskHomePage(),
+      home: FutureBuilder<LocalUserProfile?>(
+        future: _profileLoad,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return _ProfileLoadError(
+              error: snapshot.error!,
+              onRetry: () => setState(() => _profileLoad = _loadProfile()),
+            );
+          }
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Scaffold(
+              body: Center(child: CircularProgressIndicator()),
+            );
+          }
+          if (!_profileInitialized) {
+            _profile = snapshot.data;
+            _profileInitialized = true;
+          }
+          final profile = _profile;
+          if (profile == null) {
+            return LocalProfilePage(onSignIn: _signIn);
+          }
+          return TaskHomePage(profile: profile, onSignOut: _signOut);
+        },
+      ),
+    );
+  }
+}
+
+class _ProfileLoadError extends StatelessWidget {
+  const _ProfileLoadError({required this.error, required this.onRetry});
+
+  final Object error;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.error_outline_rounded, size: 40, color: _ink),
+              const SizedBox(height: 12),
+              const Text(
+                'Could not load your local profile.',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              Text('$error', textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              FilledButton(onPressed: onRetry, child: const Text('Try again')),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class LocalProfilePage extends StatefulWidget {
+  const LocalProfilePage({required this.onSignIn, super.key});
+
+  final Future<void> Function(LocalUserProfile profile) onSignIn;
+
+  @override
+  State<LocalProfilePage> createState() => _LocalProfilePageState();
+}
+
+class _LocalProfilePageState extends State<LocalProfilePage> {
+  final _formKey = GlobalKey<FormState>();
+  final _nameController = TextEditingController();
+  final _emailController = TextEditingController();
+  bool _isSaving = false;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _emailController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isSaving || !_formKey.currentState!.validate()) return;
+    setState(() => _isSaving = true);
+    try {
+      await widget.onSignIn(
+        LocalUserProfile(
+          name: _nameController.text.trim(),
+          email: _emailController.text.trim(),
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not save your profile: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: ListView(
+              padding: const EdgeInsets.all(26),
+              shrinkWrap: true,
+              children: [
+                Container(
+                  width: 58,
+                  height: 58,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: _ink,
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: const Icon(
+                    Icons.bolt_rounded,
+                    color: Color(0xFFB7E4C7),
+                    size: 34,
+                  ),
+                ),
+                const SizedBox(height: 22),
+                const Text(
+                  'Welcome to SmartTask',
+                  style: TextStyle(
+                    color: _ink,
+                    fontSize: 28,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -1,
+                  ),
+                ),
+                const SizedBox(height: 7),
+                const Text(
+                  'Create your local profile to get started.',
+                  style: TextStyle(color: _muted, fontSize: 14),
+                ),
+                const SizedBox(height: 26),
+                Form(
+                  key: _formKey,
+                  child: Column(
+                    children: [
+                      TextFormField(
+                        key: const ValueKey('profile-name'),
+                        controller: _nameController,
+                        textCapitalization: TextCapitalization.words,
+                        textInputAction: TextInputAction.next,
+                        decoration: const InputDecoration(
+                          labelText: 'Your name',
+                          prefixIcon: Icon(Icons.person_outline_rounded),
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: (value) =>
+                            value == null || value.trim().isEmpty
+                            ? 'Enter your name'
+                            : null,
+                      ),
+                      const SizedBox(height: 14),
+                      TextFormField(
+                        key: const ValueKey('profile-email'),
+                        controller: _emailController,
+                        keyboardType: TextInputType.emailAddress,
+                        textInputAction: TextInputAction.done,
+                        onFieldSubmitted: (_) => _submit(),
+                        decoration: const InputDecoration(
+                          labelText: 'Email address',
+                          prefixIcon: Icon(Icons.email_outlined),
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: (value) {
+                          final email = value?.trim() ?? '';
+                          if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+                              .hasMatch(email)) {
+                            return 'Enter a valid email address';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 20),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 52,
+                        child: FilledButton(
+                          onPressed: _isSaving ? null : _submit,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: _ink,
+                            foregroundColor: Colors.white,
+                          ),
+                          child: _isSaving
+                              ? const SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Text('Continue'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'This is a local profile for this device, not a secure online account. No password or email verification is used.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: _muted, fontSize: 12, height: 1.4),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -46,59 +372,34 @@ class TaskItem {
   final DateTime dueDate;
   final String time;
   bool isComplete;
+  bool pointsAwarded = false;
 }
 
 class TaskHomePage extends StatefulWidget {
-  const TaskHomePage({super.key});
+  const TaskHomePage({
+    required this.profile,
+    required this.onSignOut,
+    super.key,
+  });
+
+  final LocalUserProfile profile;
+  final Future<void> Function() onSignOut;
 
   @override
   State<TaskHomePage> createState() => _TaskHomePageState();
 }
 
 class _TaskHomePageState extends State<TaskHomePage> {
-  late final List<TaskItem> _tasks;
+  final List<TaskItem> _tasks = [];
+  final Set<String> _ownedThemes = {'Sage'};
   int _selectedPage = 0;
+  int _points = 0;
   String _taskFilter = 'All';
+  String _activeThemeName = 'Sage';
 
   DateTime get _today => DateUtils.dateOnly(DateTime.now());
-
-  @override
-  void initState() {
-    super.initState();
-    _tasks = [
-      TaskItem(
-        title: 'Review project brief',
-        category: 'Work',
-        dueDate: _today,
-        time: '09:30 AM',
-        isComplete: true,
-      ),
-      TaskItem(
-        title: 'Prepare presentation slides',
-        category: 'Work',
-        dueDate: _today,
-        time: '11:00 AM',
-      ),
-      TaskItem(
-        title: 'Pick up groceries',
-        category: 'Personal',
-        dueDate: _today,
-        time: '01:30 PM',
-      ),
-      TaskItem(
-        title: 'Read 20 pages',
-        category: 'Learning',
-        dueDate: _today,
-        time: '06:00 PM',
-      ),
-      TaskItem(
-        title: 'Plan next week',
-        category: 'Personal',
-        dueDate: _today.add(const Duration(days: 2)),
-        time: '10:00 AM',
-      ),
-    ];
-  }
+  SmartTaskTheme get _activeTheme =>
+      _themes.firstWhere((theme) => theme.name == _activeThemeName);
 
   int get _completedToday => _tasks
       .where((task) => DateUtils.isSameDay(task.dueDate, _today))
@@ -149,57 +450,124 @@ class _TaskHomePageState extends State<TaskHomePage> {
   }
 
   void _toggleTask(TaskItem task) {
-    setState(() => task.isComplete = !task.isComplete);
+    var earnedPoints = false;
+    setState(() {
+      task.isComplete = !task.isComplete;
+      if (task.isComplete && !task.pointsAwarded) {
+        task.pointsAwarded = true;
+        _points += _pointsPerTask;
+        earnedPoints = true;
+      }
+    });
+    if (earnedPoints) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Task completed! +$_pointsPerTask points'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
+  Future<void> _signOut() async {
+    try {
+      await widget.onSignOut();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not sign out: $error')));
+      }
+    }
+  }
+
+  void _buyOrApplyTheme(SmartTaskTheme theme) {
+    if (_ownedThemes.contains(theme.name)) {
+      setState(() => _activeThemeName = theme.name);
+      return;
+    }
+    if (_points < theme.price) return;
+
+    setState(() {
+      _points -= theme.price;
+      _ownedThemes.add(theme.name);
+      _activeThemeName = theme.name;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('${theme.name} theme unlocked and applied')),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final pages = [_buildTodayPage(), _buildTasksPage(), _buildInsightsPage()];
+    final pages = [
+      _buildTodayPage(),
+      _buildTasksPage(),
+      _buildInsightsPage(),
+      _buildStorePage(),
+    ];
 
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
-            child: Column(
-              children: [
-                _buildHeader(),
-                Expanded(child: pages[_selectedPage]),
-              ],
+    return Theme(
+      data: Theme.of(context).copyWith(
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: _activeTheme.color,
+          surface: _paper,
+        ),
+      ),
+      child: Scaffold(
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: Column(
+                children: [
+                  _buildHeader(),
+                  Expanded(child: pages[_selectedPage]),
+                ],
+              ),
             ),
           ),
         ),
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _openAddTask,
-        backgroundColor: _ink,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('New task'),
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _selectedPage,
-        onDestinationSelected: (index) {
-          setState(() => _selectedPage = index);
-        },
-        backgroundColor: Colors.white,
-        indicatorColor: const Color(0xFFE7F4EB),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.wb_sunny_outlined),
-            selectedIcon: Icon(Icons.wb_sunny_rounded),
-            label: 'Today',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.checklist_rounded),
-            label: 'Tasks',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.insights_outlined),
-            selectedIcon: Icon(Icons.insights_rounded),
-            label: 'Progress',
-          ),
-        ],
+        floatingActionButton: FloatingActionButton.extended(
+          onPressed: _openAddTask,
+          backgroundColor: _ink,
+          foregroundColor: Colors.white,
+          icon: const Icon(Icons.add_rounded),
+          label: const Text('New task'),
+        ),
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: _selectedPage,
+          onDestinationSelected: (index) {
+            setState(() => _selectedPage = index);
+          },
+          backgroundColor: Colors.white,
+          indicatorColor: _activeTheme.softColor,
+          destinations: const [
+            NavigationDestination(
+              key: ValueKey('nav-today'),
+              icon: Icon(Icons.wb_sunny_outlined),
+              selectedIcon: Icon(Icons.wb_sunny_rounded),
+              label: 'Today',
+            ),
+            NavigationDestination(
+              key: ValueKey('nav-tasks'),
+              icon: Icon(Icons.checklist_rounded),
+              label: 'Tasks',
+            ),
+            NavigationDestination(
+              key: ValueKey('nav-progress'),
+              icon: Icon(Icons.insights_outlined),
+              selectedIcon: Icon(Icons.insights_rounded),
+              label: 'Progress',
+            ),
+            NavigationDestination(
+              key: ValueKey('nav-store'),
+              icon: Icon(Icons.storefront_outlined),
+              selectedIcon: Icon(Icons.storefront_rounded),
+              label: 'Store',
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -220,7 +588,11 @@ class _TaskHomePageState extends State<TaskHomePage> {
               color: _ink,
               borderRadius: BorderRadius.circular(14),
             ),
-            child: const Icon(Icons.bolt_rounded, color: _green, size: 25),
+            child: Icon(
+              Icons.bolt_rounded,
+              color: _activeTheme.softColor,
+              size: 25,
+            ),
           ),
           const SizedBox(width: 11),
           const Text(
@@ -242,17 +614,51 @@ class _TaskHomePageState extends State<TaskHomePage> {
             ),
           ),
           const SizedBox(width: 12),
-          Container(
-            width: 38,
-            height: 38,
-            decoration: const BoxDecoration(
-              color: Color(0xFFEAEDE9),
-              shape: BoxShape.circle,
-            ),
-            child: const Center(
-              child: Text(
-                'A',
-                style: TextStyle(color: _ink, fontWeight: FontWeight.w800),
+          PopupMenuButton<String>(
+            tooltip: 'Account menu',
+            onSelected: (value) {
+              if (value == 'signOut') _signOut();
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem<String>(
+                enabled: false,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.profile.name,
+                      style: const TextStyle(
+                        color: _ink,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      widget.profile.email,
+                      style: const TextStyle(color: _muted, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              const PopupMenuItem<String>(
+                value: 'signOut',
+                child: Text('Sign out'),
+              ),
+            ],
+            child: Container(
+              width: 38,
+              height: 38,
+              decoration: const BoxDecoration(
+                color: Color(0xFFEAEDE9),
+                shape: BoxShape.circle,
+              ),
+              child: Center(
+                child: Text(
+                  _initials(widget.profile.name),
+                  style: const TextStyle(
+                    color: _ink,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
               ),
             ),
           ),
@@ -274,8 +680,10 @@ class _TaskHomePageState extends State<TaskHomePage> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 8, 24, 100),
       children: [
-        const Text(
-          'Good morning, Alex',
+        Text(
+          'Good morning, ${widget.profile.name}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             color: _ink,
             fontSize: 27,
@@ -307,10 +715,10 @@ class _TaskHomePageState extends State<TaskHomePage> {
             const Spacer(),
             TextButton(
               onPressed: () => setState(() => _selectedPage = 1),
-              child: const Text(
+              child: Text(
                 'See all',
                 style: TextStyle(
-                  color: _greenDark,
+                  color: _activeTheme.color,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -357,10 +765,10 @@ class _TaskHomePageState extends State<TaskHomePage> {
                     color: Colors.white.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(20),
                   ),
-                  child: const Text(
+                  child: Text(
                     'YOUR DAILY FOCUS',
                     style: TextStyle(
-                      color: _green,
+                      color: _activeTheme.softColor,
                       fontSize: 10,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 1.15,
@@ -396,7 +804,9 @@ class _TaskHomePageState extends State<TaskHomePage> {
                   value: progress,
                   strokeWidth: 7,
                   backgroundColor: Colors.white.withValues(alpha: 0.14),
-                  valueColor: const AlwaysStoppedAnimation<Color>(_green),
+                  valueColor: AlwaysStoppedAnimation<Color>(
+                    _activeTheme.softColor,
+                  ),
                   strokeCap: StrokeCap.round,
                 ),
                 Center(
@@ -497,8 +907,10 @@ class _TaskHomePageState extends State<TaskHomePage> {
 
   Widget _buildInsightsPage() {
     final completed = _tasks.where((task) => task.isComplete).length;
-    final remaining = _tasks.length - completed;
     final rate = _tasks.isEmpty ? 0.0 : completed / _tasks.length;
+    final upcoming = _tasks
+        .where((task) => task.dueDate.isAfter(_today))
+        .length;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 8, 24, 100),
@@ -514,14 +926,31 @@ class _TaskHomePageState extends State<TaskHomePage> {
         ),
         const SizedBox(height: 5),
         const Text(
-          'Small steps add up. Here’s your snapshot.',
+          'Your task stats and earned points at a glance.',
           style: TextStyle(color: _muted, fontSize: 14),
+        ),
+        const SizedBox(height: 23),
+        _buildPointsBalance(),
+        const SizedBox(height: 23),
+        const Text(
+          'Task stats',
+          style: TextStyle(
+            color: _ink,
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        const SizedBox(height: 12),
+        _buildStatsBoard(
+          completed: completed,
+          open: _tasks.length - completed,
+          upcoming: upcoming,
         ),
         const SizedBox(height: 23),
         Container(
           padding: const EdgeInsets.all(22),
           decoration: BoxDecoration(
-            color: const Color(0xFFE9F4EC),
+            color: _activeTheme.softColor,
             borderRadius: BorderRadius.circular(22),
           ),
           child: Row(
@@ -530,10 +959,10 @@ class _TaskHomePageState extends State<TaskHomePage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
+                    Text(
                       'ALL-TIME COMPLETION',
                       style: TextStyle(
-                        color: _greenDark,
+                        color: _activeTheme.color,
                         fontSize: 10,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 1,
@@ -558,35 +987,13 @@ class _TaskHomePageState extends State<TaskHomePage> {
                   ],
                 ),
               ),
-              const Icon(
+              Icon(
                 Icons.auto_awesome_rounded,
-                color: _greenDark,
+                color: _activeTheme.color,
                 size: 42,
               ),
             ],
           ),
-        ),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            Expanded(
-              child: _buildStatCard(
-                icon: Icons.check_circle_outline_rounded,
-                value: '$completed',
-                label: 'Completed',
-                color: const Color(0xFFE9F4EC),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _buildStatCard(
-                icon: Icons.pending_actions_rounded,
-                value: '$remaining',
-                label: 'In progress',
-                color: const Color(0xFFFFF1DF),
-              ),
-            ),
-          ],
         ),
         const SizedBox(height: 25),
         const Text(
@@ -600,6 +1007,101 @@ class _TaskHomePageState extends State<TaskHomePage> {
         const SizedBox(height: 10),
         _buildTipCard(),
       ],
+    );
+  }
+
+  Widget _buildStatsBoard({
+    required int completed,
+    required int open,
+    required int upcoming,
+  }) {
+    final stats = [
+      (Icons.list_alt_rounded, '${_tasks.length}', 'Total tasks'),
+      (Icons.check_circle_outline_rounded, '$completed', 'Completed'),
+      (Icons.pending_actions_rounded, '$open', 'To do'),
+      (Icons.upcoming_rounded, '$upcoming', 'Upcoming'),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = (constraints.maxWidth - 12) / 2;
+        return Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            for (final (icon, value, label) in stats)
+              SizedBox(
+                width: width,
+                child: _buildStatCard(
+                  icon: icon,
+                  value: value,
+                  label: label,
+                  color: _activeTheme.softColor,
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildPointsBalance() {
+    return Container(
+      key: const ValueKey('points-balance'),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: _ink,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 43,
+            height: 43,
+            decoration: BoxDecoration(
+              color: _activeTheme.softColor,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(Icons.stars_rounded, color: _activeTheme.color),
+          ),
+          const SizedBox(width: 13),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'YOUR POINTS',
+                  style: TextStyle(
+                    color: Color(0xFFB8C0C7),
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '$_points points',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 21,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: () => setState(() => _selectedPage = 3),
+            child: Text(
+              'Visit store',
+              style: TextStyle(
+                color: _activeTheme.softColor,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -622,7 +1124,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
             width: 35,
             height: 35,
             decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            child: Icon(icon, size: 19, color: _greenDark),
+            child: Icon(icon, size: 19, color: _activeTheme.color),
           ),
           const SizedBox(height: 14),
           Text(
@@ -634,6 +1136,118 @@ class _TaskHomePageState extends State<TaskHomePage> {
             ),
           ),
           Text(label, style: const TextStyle(color: _muted, fontSize: 12)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStorePage() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 100),
+      children: [
+        const Text(
+          'SmartTask store',
+          style: TextStyle(
+            color: _ink,
+            fontSize: 27,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -1,
+          ),
+        ),
+        const SizedBox(height: 5),
+        const Text(
+          'Spend your points on a fresh look for the app.',
+          style: TextStyle(color: _muted, fontSize: 14),
+        ),
+        const SizedBox(height: 20),
+        _buildPointsBalance(),
+        const SizedBox(height: 24),
+        const Text(
+          'Color themes',
+          style: TextStyle(
+            color: _ink,
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        const SizedBox(height: 11),
+        ..._themes.map(_buildThemeCard),
+      ],
+    );
+  }
+
+  Widget _buildThemeCard(SmartTaskTheme theme) {
+    final isOwned = _ownedThemes.contains(theme.name);
+    final isActive = _activeThemeName == theme.name;
+    final canAfford = _points >= theme.price;
+    final buttonLabel = isActive
+        ? 'Equipped'
+        : isOwned
+        ? 'Apply'
+        : canAfford
+        ? 'Unlock · ${theme.price} pts'
+        : 'Need ${theme.price} pts';
+
+    return Container(
+      key: ValueKey('store-theme-${theme.name}'),
+      margin: const EdgeInsets.only(bottom: 11),
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(17),
+        border: Border.all(
+          color: isActive ? theme.color : const Color(0xFFEEF0ED),
+          width: isActive ? 1.5 : 1,
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 43,
+            height: 43,
+            decoration: BoxDecoration(
+              color: theme.softColor,
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: Icon(Icons.palette_outlined, color: theme.color),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  theme.name,
+                  style: const TextStyle(
+                    color: _ink,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  theme.price == 0 ? 'The original look' : 'App color theme',
+                  style: const TextStyle(color: _muted, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          FilledButton.tonal(
+            key: ValueKey('store-action-${theme.name}'),
+            onPressed: isActive || (!isOwned && !canAfford)
+                ? null
+                : () => _buyOrApplyTheme(theme),
+            style: FilledButton.styleFrom(
+              foregroundColor: theme.color,
+              backgroundColor: theme.softColor,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+            ),
+            child: Text(
+              buttonLabel,
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+            ),
+          ),
         ],
       ),
     );
@@ -661,9 +1275,13 @@ class _TaskHomePageState extends State<TaskHomePage> {
               height: 25,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: task.isComplete ? _greenDark : Colors.transparent,
+                color: task.isComplete
+                    ? _activeTheme.color
+                    : Colors.transparent,
                 border: Border.all(
-                  color: task.isComplete ? _greenDark : const Color(0xFFD4DAD5),
+                  color: task.isComplete
+                      ? _activeTheme.color
+                      : const Color(0xFFD4DAD5),
                   width: 1.6,
                 ),
               ),
@@ -746,10 +1364,14 @@ class _TaskHomePageState extends State<TaskHomePage> {
         color: const Color(0xFFEAF1F7),
         borderRadius: BorderRadius.circular(17),
       ),
-      child: const Row(
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.lightbulb_outline_rounded, color: _greenDark, size: 21),
+          Icon(
+            Icons.lightbulb_outline_rounded,
+            color: _activeTheme.color,
+            size: 21,
+          ),
           SizedBox(width: 11),
           Expanded(
             child: Column(
@@ -784,11 +1406,11 @@ class _TaskHomePageState extends State<TaskHomePage> {
           Container(
             width: 58,
             height: 58,
-            decoration: const BoxDecoration(
-              color: Color(0xFFE9F4EC),
+            decoration: BoxDecoration(
+              color: _activeTheme.softColor,
               shape: BoxShape.circle,
             ),
-            child: const Icon(Icons.task_alt_rounded, color: _greenDark),
+            child: Icon(Icons.task_alt_rounded, color: _activeTheme.color),
           ),
           const SizedBox(height: 14),
           Text(
@@ -819,8 +1441,8 @@ class _TaskHomePageState extends State<TaskHomePage> {
       ),
       child: Text(
         '$count',
-        style: const TextStyle(
-          color: _greenDark,
+        style: TextStyle(
+          color: _activeTheme.color,
           fontSize: 11,
           fontWeight: FontWeight.w800,
         ),
@@ -1037,6 +1659,14 @@ String _weekdayName(int weekday) {
     'Sunday',
   ];
   return names[weekday - 1];
+}
+
+String _initials(String name) {
+  final parts = name.trim().split(RegExp(r'\s+'));
+  if (parts.length > 1) {
+    return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+  }
+  return name.trim().substring(0, 1).toUpperCase();
 }
 
 String _monthName(int month) {
