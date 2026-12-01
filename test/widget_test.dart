@@ -98,7 +98,7 @@ void main() {
     expect(find.text('Book a study room'), findsOneWidget);
   });
 
-  testWidgets('persists the local profile and supports sign out', (
+  testWidgets('persists the local profile and supports account switching', (
     tester,
   ) async {
     await tester.pumpWidget(const SmartTaskApp());
@@ -112,9 +112,125 @@ void main() {
 
     await tester.tap(find.byTooltip('Account menu'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Sign out'));
+    await tester.tap(find.text('Switch account'));
     await tester.pumpAndSettle();
     expect(find.text('Welcome to SmartTask'), findsOneWidget);
+    final savedAccount = find.byKey(
+      const ValueKey('saved-account-taylor@example.com'),
+    );
+    expect(savedAccount, findsOneWidget);
+    await tester.tap(savedAccount);
+    await tester.pumpAndSettle();
+    expect(find.text('Good morning, Taylor Swift'), findsOneWidget);
+  });
+
+  testWidgets('migrates an existing saved profile into account choices', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      'smarttask.profile.name': 'Taylor Swift',
+      'smarttask.profile.email': 'taylor@example.com',
+    });
+
+    await tester.pumpWidget(const SmartTaskApp());
+    await tester.pumpAndSettle();
+    expect(find.text('Good morning, Taylor Swift'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Account menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Switch account'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('saved-account-taylor@example.com')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('lets me add and choose between saved accounts', (tester) async {
+    await tester.pumpWidget(const SmartTaskApp());
+    await _signIn(tester);
+
+    await tester.tap(find.byTooltip('Account menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Switch account'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('saved-account-taylor@example.com')),
+      findsOneWidget,
+    );
+
+    await tester.enterText(
+      find.byKey(const ValueKey('profile-name')),
+      'Jordan Lee',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('profile-email')),
+      'jordan@example.com',
+    );
+    final addAccountButton = find.text('Add account');
+    await tester.ensureVisible(addAccountButton);
+    await tester.pumpAndSettle();
+    await tester.tap(addAccountButton);
+    await tester.pumpAndSettle();
+    expect(find.text('Good morning, Jordan Lee'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Account menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Switch account'));
+    await tester.pumpAndSettle();
+    final taylorAccount = find.byKey(
+      const ValueKey('saved-account-taylor@example.com'),
+    );
+    await tester.ensureVisible(taylorAccount);
+    await tester.pumpAndSettle();
+    await tester.tap(taylorAccount);
+    await tester.pumpAndSettle();
+    expect(find.text('Good morning, Taylor Swift'), findsOneWidget);
+  });
+
+  testWidgets('persists tasks, points, and purchased themes per profile', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const SmartTaskApp());
+    await _signIn(tester);
+    final homeScaffold = find.byKey(const ValueKey('home-scaffold'));
+    final sageBackground = Theme.of(tester.element(homeScaffold))
+        .scaffoldBackgroundColor;
+
+    await _addTask(tester, 'Persisted task');
+    await tester.tap(find.byTooltip('Mark complete').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('nav-store')));
+    await tester.pumpAndSettle();
+    final oceanButton = find.byKey(const ValueKey('store-action-Ocean'));
+    await tester.ensureVisible(oceanButton);
+    await tester.pumpAndSettle();
+    await tester.tap(oceanButton);
+    await tester.pumpAndSettle();
+
+    final oceanBackground = Theme.of(tester.element(homeScaffold))
+        .scaffoldBackgroundColor;
+    expect(oceanBackground, isNot(sageBackground));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(const SmartTaskApp());
+    await tester.pumpAndSettle();
+
+    expect(find.text('Good morning, Taylor Swift'), findsOneWidget);
+    expect(find.text('Persisted task'), findsOneWidget);
+    expect(
+      Theme.of(tester.element(homeScaffold)).scaffoldBackgroundColor,
+      oceanBackground,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('nav-progress')));
+    await tester.pumpAndSettle();
+    expect(find.text('0 points'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('nav-store')));
+    await tester.pumpAndSettle();
+    expect(find.text('Equipped'), findsOneWidget);
+    expect(find.text('Unlock · 10 pts'), findsNothing);
   });
 }
 

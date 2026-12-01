@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -15,12 +17,14 @@ class SmartTaskTheme {
     required this.name,
     required this.color,
     required this.softColor,
+    required this.backgroundColor,
     required this.price,
   });
 
   final String name;
   final Color color;
   final Color softColor;
+  final Color backgroundColor;
   final int price;
 }
 
@@ -29,24 +33,28 @@ const _themes = [
     name: 'Sage',
     color: Color(0xFF367B59),
     softColor: Color(0xFFE9F4EC),
+    backgroundColor: Color(0xFFF1F7F1),
     price: 0,
   ),
   SmartTaskTheme(
     name: 'Ocean',
     color: Color(0xFF276678),
     softColor: Color(0xFFE5F3F8),
+    backgroundColor: Color(0xFFF0F7F9),
     price: 10,
   ),
   SmartTaskTheme(
     name: 'Sunset',
     color: Color(0xFFA95742),
     softColor: Color(0xFFFCEAE4),
+    backgroundColor: Color(0xFFFCF4F0),
     price: 20,
   ),
   SmartTaskTheme(
     name: 'Violet',
     color: Color(0xFF6954A1),
     softColor: Color(0xFFEFEAFA),
+    backgroundColor: Color(0xFFF5F2FA),
     price: 30,
   ),
 ];
@@ -56,6 +64,13 @@ class LocalUserProfile {
 
   final String name;
   final String email;
+}
+
+class _SavedProfiles {
+  const _SavedProfiles({required this.profiles, required this.activeProfile});
+
+  final List<LocalUserProfile> profiles;
+  final LocalUserProfile? activeProfile;
 }
 
 class SmartTaskApp extends StatefulWidget {
@@ -68,8 +83,11 @@ class SmartTaskApp extends StatefulWidget {
 class _SmartTaskAppState extends State<SmartTaskApp> {
   static const _nameKey = 'smarttask.profile.name';
   static const _emailKey = 'smarttask.profile.email';
+  static const _profilesKey = 'smarttask.profiles';
+  static const _activeEmailKey = 'smarttask.profile.activeEmail';
 
-  late Future<LocalUserProfile?> _profileLoad;
+  late Future<_SavedProfiles> _profileLoad;
+  List<LocalUserProfile> _profiles = [];
   LocalUserProfile? _profile;
   bool _profileInitialized = false;
 
@@ -79,22 +97,137 @@ class _SmartTaskAppState extends State<SmartTaskApp> {
     _profileLoad = _loadProfile();
   }
 
-  Future<LocalUserProfile?> _loadProfile() async {
+  Future<_SavedProfiles> _loadProfile() async {
     final preferences = await SharedPreferences.getInstance();
-    final name = preferences.getString(_nameKey);
-    final email = preferences.getString(_emailKey);
-    if (name == null || name.isEmpty || email == null || email.isEmpty) {
-      return null;
+    final storedProfiles = preferences.getString(_profilesKey);
+    final profiles = <LocalUserProfile>[];
+    if (storedProfiles != null) {
+      final decodedProfiles = jsonDecode(storedProfiles);
+      if (decodedProfiles is! List) {
+        throw const FormatException('Saved accounts have an invalid format.');
+      }
+      for (final decodedProfile in decodedProfiles) {
+        if (decodedProfile is! Map<String, dynamic> ||
+            decodedProfile['name'] is! String ||
+            decodedProfile['email'] is! String) {
+          throw const FormatException('A saved account is incomplete.');
+        }
+        profiles.add(
+          LocalUserProfile(
+            name: decodedProfile['name'] as String,
+            email: decodedProfile['email'] as String,
+          ),
+        );
+      }
     }
-    return LocalUserProfile(name: name, email: email);
+
+    final legacyName = preferences.getString(_nameKey);
+    final legacyEmail = preferences.getString(_emailKey);
+    if (legacyName != null &&
+        legacyName.isNotEmpty &&
+        legacyEmail != null &&
+        legacyEmail.isNotEmpty &&
+        !profiles.any(
+          (profile) => _emailKeyFor(profile.email) == _emailKeyFor(legacyEmail),
+        )) {
+      profiles.add(LocalUserProfile(name: legacyName, email: legacyEmail));
+    }
+
+    final activeEmail =
+        preferences.getString(_activeEmailKey) ??
+        (legacyName != null && legacyEmail != null ? legacyEmail : null);
+    LocalUserProfile? activeProfile;
+    for (final profile in profiles) {
+      if (activeEmail != null &&
+          _emailKeyFor(profile.email) == _emailKeyFor(activeEmail)) {
+        activeProfile = profile;
+        break;
+      }
+    }
+
+    final profilesSaved = await preferences.setString(
+      _profilesKey,
+      jsonEncode(
+        profiles
+            .map((profile) => {'name': profile.name, 'email': profile.email})
+            .toList(),
+      ),
+    );
+    if (!profilesSaved) {
+      throw StateError('Saved accounts could not be updated on this device.');
+    }
+    if (activeProfile == null) {
+      await preferences.remove(_activeEmailKey);
+    } else {
+      final activeSaved = await preferences.setString(
+        _activeEmailKey,
+        activeProfile.email,
+      );
+      if (!activeSaved) {
+        throw StateError('The active account could not be saved.');
+      }
+    }
+    await preferences.remove(_nameKey);
+    await preferences.remove(_emailKey);
+    return _SavedProfiles(profiles: profiles, activeProfile: activeProfile);
+  }
+
+  String _emailKeyFor(String email) => email.trim().toLowerCase();
+
+  Future<void> _saveProfiles(
+    SharedPreferences preferences,
+    List<LocalUserProfile> profiles,
+  ) async {
+    final saved = await preferences.setString(
+      _profilesKey,
+      jsonEncode(
+        profiles
+            .map((profile) => {'name': profile.name, 'email': profile.email})
+            .toList(),
+      ),
+    );
+    if (!saved) {
+      throw StateError('Accounts could not be saved on this device.');
+    }
   }
 
   Future<void> _signIn(LocalUserProfile profile) async {
     final preferences = await SharedPreferences.getInstance();
-    final nameSaved = await preferences.setString(_nameKey, profile.name);
-    final emailSaved = await preferences.setString(_emailKey, profile.email);
-    if (!nameSaved || !emailSaved) {
-      throw StateError('The profile could not be saved on this device.');
+    final updatedProfiles = [..._profiles];
+    final existingIndex = updatedProfiles.indexWhere(
+      (savedProfile) =>
+          _emailKeyFor(savedProfile.email) == _emailKeyFor(profile.email),
+    );
+    if (existingIndex == -1) {
+      updatedProfiles.add(profile);
+    } else {
+      updatedProfiles[existingIndex] = profile;
+    }
+    await _saveProfiles(preferences, updatedProfiles);
+    final activeSaved = await preferences.setString(
+      _activeEmailKey,
+      profile.email,
+    );
+    if (!activeSaved) {
+      throw StateError('The active account could not be saved.');
+    }
+    if (mounted) {
+      setState(() {
+        _profiles = updatedProfiles;
+        _profile = profile;
+        _profileInitialized = true;
+      });
+    }
+  }
+
+  Future<void> _selectProfile(LocalUserProfile profile) async {
+    final preferences = await SharedPreferences.getInstance();
+    final activeSaved = await preferences.setString(
+      _activeEmailKey,
+      profile.email,
+    );
+    if (!activeSaved) {
+      throw StateError('The active account could not be saved.');
     }
     if (mounted) {
       setState(() {
@@ -106,10 +239,9 @@ class _SmartTaskAppState extends State<SmartTaskApp> {
 
   Future<void> _signOut() async {
     final preferences = await SharedPreferences.getInstance();
-    final nameRemoved = await preferences.remove(_nameKey);
-    final emailRemoved = await preferences.remove(_emailKey);
-    if (!nameRemoved || !emailRemoved) {
-      throw StateError('The local profile could not be signed out.');
+    final activeEmailRemoved = await preferences.remove(_activeEmailKey);
+    if (!activeEmailRemoved) {
+      throw StateError('The active account could not be switched.');
     }
     if (mounted) {
       setState(() {
@@ -133,7 +265,7 @@ class _SmartTaskAppState extends State<SmartTaskApp> {
         ),
         fontFamily: 'Roboto',
       ),
-      home: FutureBuilder<LocalUserProfile?>(
+      home: FutureBuilder<_SavedProfiles>(
         future: _profileLoad,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
@@ -148,12 +280,17 @@ class _SmartTaskAppState extends State<SmartTaskApp> {
             );
           }
           if (!_profileInitialized) {
-            _profile = snapshot.data;
+            _profiles = snapshot.data!.profiles;
+            _profile = snapshot.data!.activeProfile;
             _profileInitialized = true;
           }
           final profile = _profile;
           if (profile == null) {
-            return LocalProfilePage(onSignIn: _signIn);
+            return LocalProfilePage(
+              profiles: _profiles,
+              onSignIn: _signIn,
+              onSelectProfile: _selectProfile,
+            );
           }
           return TaskHomePage(profile: profile, onSignOut: _signOut);
         },
@@ -195,10 +332,50 @@ class _ProfileLoadError extends StatelessWidget {
   }
 }
 
-class LocalProfilePage extends StatefulWidget {
-  const LocalProfilePage({required this.onSignIn, super.key});
+class _HomeDataLoadError extends StatelessWidget {
+  const _HomeDataLoadError({required this.error, required this.onRetry});
 
+  final Object error;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.error_outline_rounded, size: 40, color: _ink),
+              const SizedBox(height: 12),
+              const Text(
+                'Could not load your saved app data.',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              Text('$error', textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              FilledButton(onPressed: onRetry, child: const Text('Try again')),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class LocalProfilePage extends StatefulWidget {
+  const LocalProfilePage({
+    required this.profiles,
+    required this.onSignIn,
+    required this.onSelectProfile,
+    super.key,
+  });
+
+  final List<LocalUserProfile> profiles;
   final Future<void> Function(LocalUserProfile profile) onSignIn;
+  final Future<void> Function(LocalUserProfile profile) onSelectProfile;
 
   @override
   State<LocalProfilePage> createState() => _LocalProfilePageState();
@@ -209,6 +386,22 @@ class _LocalProfilePageState extends State<LocalProfilePage> {
   final _nameController = TextEditingController();
   final _emailController = TextEditingController();
   bool _isSaving = false;
+
+  Future<void> _selectProfile(LocalUserProfile profile) async {
+    if (_isSaving) return;
+    setState(() => _isSaving = true);
+    try {
+      await widget.onSelectProfile(profile);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open this account: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -274,10 +467,58 @@ class _LocalProfilePageState extends State<LocalProfilePage> {
                   ),
                 ),
                 const SizedBox(height: 7),
-                const Text(
-                  'Create your local profile to get started.',
+                Text(
+                  widget.profiles.isEmpty
+                      ? 'Create your local profile to get started.'
+                      : 'Choose an account or add another one.',
                   style: TextStyle(color: _muted, fontSize: 14),
                 ),
+                if (widget.profiles.isNotEmpty) ...[
+                  const SizedBox(height: 24),
+                  const Text(
+                    'Your accounts',
+                    style: TextStyle(
+                      color: _ink,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  ...widget.profiles.map(
+                    (profile) => Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        key: ValueKey('saved-account-${profile.email}'),
+                        enabled: !_isSaving,
+                        leading: CircleAvatar(
+                          backgroundColor: const Color(0xFFE9F4EC),
+                          child: Text(
+                            _initials(profile.name),
+                            style: const TextStyle(
+                              color: _ink,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        title: Text(profile.name),
+                        subtitle: Text(profile.email),
+                        trailing: const Icon(Icons.arrow_forward_rounded),
+                        onTap: () => _selectProfile(profile),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  const Divider(),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Add another account',
+                    style: TextStyle(
+                      color: _ink,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 26),
                 Form(
                   key: _formKey,
@@ -337,7 +578,11 @@ class _LocalProfilePageState extends State<LocalProfilePage> {
                                     strokeWidth: 2,
                                   ),
                                 )
-                              : const Text('Continue'),
+                              : Text(
+                                  widget.profiles.isEmpty
+                                      ? 'Continue'
+                                      : 'Add account',
+                                ),
                         ),
                       ),
                     ],
@@ -345,7 +590,7 @@ class _LocalProfilePageState extends State<LocalProfilePage> {
                 ),
                 const SizedBox(height: 16),
                 const Text(
-                  'This is a local profile for this device, not a secure online account. No password or email verification is used.',
+                  'Accounts are saved only on this device. They are not password-protected and do not sync across devices.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: _muted, fontSize: 12, height: 1.4),
                 ),
@@ -390,16 +635,143 @@ class TaskHomePage extends StatefulWidget {
 }
 
 class _TaskHomePageState extends State<TaskHomePage> {
+  static const _savedDataKeyPrefix = 'smarttask.data.';
+
   final List<TaskItem> _tasks = [];
   final Set<String> _ownedThemes = {'Sage'};
+  Future<void> _saveQueue = Future<void>.value();
+  late Future<void> _homeDataLoad;
   int _selectedPage = 0;
   int _points = 0;
   String _taskFilter = 'All';
   String _activeThemeName = 'Sage';
 
+  String get _savedDataKey =>
+      '$_savedDataKeyPrefix${widget.profile.email.trim().toLowerCase()}';
+
   DateTime get _today => DateUtils.dateOnly(DateTime.now());
   SmartTaskTheme get _activeTheme =>
       _themes.firstWhere((theme) => theme.name == _activeThemeName);
+
+  @override
+  void initState() {
+    super.initState();
+    _homeDataLoad = _loadHomeData();
+  }
+
+  Future<void> _loadHomeData() async {
+    final preferences = await SharedPreferences.getInstance();
+    final savedData = preferences.getString(_savedDataKey);
+    if (savedData == null) return;
+
+    final decoded = jsonDecode(savedData);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Saved app data has an invalid format.');
+    }
+
+    final savedTasks = decoded['tasks'];
+    final savedPoints = decoded['points'];
+    final savedOwnedThemes = decoded['ownedThemes'];
+    final savedActiveTheme = decoded['activeTheme'];
+    if (savedTasks is! List ||
+        savedPoints is! int ||
+        savedPoints < 0 ||
+        savedOwnedThemes is! List ||
+        savedActiveTheme is! String) {
+      throw const FormatException('Saved app data is incomplete.');
+    }
+
+    final loadedTasks = savedTasks.map(_taskFromJson).toList();
+    final loadedOwnedThemes = <String>{};
+    for (final name in savedOwnedThemes) {
+      if (name is! String) {
+        throw const FormatException('Saved theme data is invalid.');
+      }
+      loadedOwnedThemes.add(name);
+    }
+    if (!loadedOwnedThemes.contains('Sage') ||
+        !_themes.any((theme) => theme.name == savedActiveTheme) ||
+        !loadedOwnedThemes.contains(savedActiveTheme)) {
+      throw const FormatException('Saved theme data is invalid.');
+    }
+
+    _tasks
+      ..clear()
+      ..addAll(loadedTasks);
+    _points = savedPoints;
+    _ownedThemes
+      ..clear()
+      ..addAll(loadedOwnedThemes);
+    _activeThemeName = savedActiveTheme;
+  }
+
+  TaskItem _taskFromJson(Object? value) {
+    if (value is! Map<String, dynamic>) {
+      throw const FormatException('A saved task has an invalid format.');
+    }
+    final title = value['title'];
+    final category = value['category'];
+    final dueDate = value['dueDate'];
+    final time = value['time'];
+    final isComplete = value['isComplete'];
+    final pointsAwarded = value['pointsAwarded'];
+    if (title is! String ||
+        category is! String ||
+        dueDate is! String ||
+        time is! String ||
+        isComplete is! bool ||
+        pointsAwarded is! bool) {
+      throw const FormatException('A saved task is incomplete.');
+    }
+
+    final task = TaskItem(
+      title: title,
+      category: category,
+      dueDate: DateTime.parse(dueDate),
+      time: time,
+      isComplete: isComplete,
+    );
+    task.pointsAwarded = pointsAwarded;
+    return task;
+  }
+
+  void _queueHomeDataSave() {
+    final snapshot = jsonEncode({
+      'tasks': _tasks
+          .map(
+            (task) => {
+              'title': task.title,
+              'category': task.category,
+              'dueDate': task.dueDate.toIso8601String(),
+              'time': task.time,
+              'isComplete': task.isComplete,
+              'pointsAwarded': task.pointsAwarded,
+            },
+          )
+          .toList(),
+      'points': _points,
+      'ownedThemes': _ownedThemes.toList(),
+      'activeTheme': _activeThemeName,
+    });
+
+    _saveQueue = _saveQueue
+        .then((_) async {
+          final preferences = await SharedPreferences.getInstance();
+          final saved = await preferences.setString(_savedDataKey, snapshot);
+          if (!saved) {
+            throw StateError(
+              'Your app data could not be saved on this device.',
+            );
+          }
+        })
+        .catchError((Object error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Could not save your app data: $error')),
+            );
+          }
+        });
+  }
 
   int get _completedToday => _tasks
       .where((task) => DateUtils.isSameDay(task.dueDate, _today))
@@ -443,6 +815,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
         _selectedPage = 1;
         _taskFilter = 'All';
       });
+      _queueHomeDataSave();
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Task added to your list')));
@@ -459,6 +832,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
         earnedPoints = true;
       }
     });
+    _queueHomeDataSave();
     if (earnedPoints) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -471,6 +845,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
 
   Future<void> _signOut() async {
     try {
+      await _saveQueue;
       await widget.onSignOut();
     } catch (error) {
       if (mounted) {
@@ -484,6 +859,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
   void _buyOrApplyTheme(SmartTaskTheme theme) {
     if (_ownedThemes.contains(theme.name)) {
       setState(() => _activeThemeName = theme.name);
+      _queueHomeDataSave();
       return;
     }
     if (_points < theme.price) return;
@@ -493,6 +869,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
       _ownedThemes.add(theme.name);
       _activeThemeName = theme.name;
     });
+    _queueHomeDataSave();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('${theme.name} theme unlocked and applied')),
     );
@@ -500,6 +877,26 @@ class _TaskHomePageState extends State<TaskHomePage> {
 
   @override
   Widget build(BuildContext context) {
+    return FutureBuilder<void>(
+      future: _homeDataLoad,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return _HomeDataLoadError(
+            error: snapshot.error!,
+            onRetry: () => setState(() => _homeDataLoad = _loadHomeData()),
+          );
+        }
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+        return _buildHome();
+      },
+    );
+  }
+
+  Widget _buildHome() {
     final pages = [
       _buildTodayPage(),
       _buildTasksPage(),
@@ -509,12 +906,14 @@ class _TaskHomePageState extends State<TaskHomePage> {
 
     return Theme(
       data: Theme.of(context).copyWith(
+        scaffoldBackgroundColor: _activeTheme.backgroundColor,
         colorScheme: ColorScheme.fromSeed(
           seedColor: _activeTheme.color,
-          surface: _paper,
+          surface: _activeTheme.backgroundColor,
         ),
       ),
       child: Scaffold(
+        key: const ValueKey('home-scaffold'),
         body: SafeArea(
           child: Center(
             child: ConstrainedBox(
@@ -617,7 +1016,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
           PopupMenuButton<String>(
             tooltip: 'Account menu',
             onSelected: (value) {
-              if (value == 'signOut') _signOut();
+              if (value == 'switchAccount') _signOut();
             },
             itemBuilder: (context) => [
               PopupMenuItem<String>(
@@ -640,8 +1039,8 @@ class _TaskHomePageState extends State<TaskHomePage> {
                 ),
               ),
               const PopupMenuItem<String>(
-                value: 'signOut',
-                child: Text('Sign out'),
+                value: 'switchAccount',
+                child: Text('Switch account'),
               ),
             ],
             child: Container(
