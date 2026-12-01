@@ -20,6 +20,9 @@ dart run flutter_launcher_icons
 The project is scaffolded for Android, iOS, and web. It starts with an empty
 task list. Tasks, earned points, unlocked themes, and the active theme are saved
 locally on the device for the profile that created them.
+Toggle dark or light appearance from the account menu; the choice is saved with
+that profile, and the selected store theme colors the background and accents in
+either mode.
 
 SmartTask asks for a name and email to create a local device profile and
 remembers and reopens the active account between launches. Use **Switch

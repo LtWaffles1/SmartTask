@@ -232,6 +232,65 @@ void main() {
     expect(find.text('Equipped'), findsOneWidget);
     expect(find.text('Unlock · 10 pts'), findsNothing);
   });
+
+  testWidgets('toggles dark and light mode and restores the saved setting', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const SmartTaskApp());
+    await _signIn(tester);
+    await _addTask(tester, 'Earn theme points');
+    await tester.tap(find.byTooltip('Mark complete').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('nav-store')));
+    await tester.pumpAndSettle();
+    final oceanButton = find.byKey(const ValueKey('store-action-Ocean'));
+    await tester.ensureVisible(oceanButton);
+    await tester.pumpAndSettle();
+    await tester.tap(oceanButton);
+    await tester.pumpAndSettle();
+
+    final homeScaffold = find.byKey(const ValueKey('home-scaffold'));
+    expect(Theme.of(tester.element(homeScaffold)).brightness, Brightness.light);
+    final lightBackground = Theme.of(tester.element(homeScaffold))
+        .scaffoldBackgroundColor;
+
+    await tester.tap(find.byTooltip('Account menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Use dark mode'));
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(homeScaffold)).brightness, Brightness.dark);
+    expect(
+      Theme.of(tester.element(homeScaffold)).scaffoldBackgroundColor,
+      isNot(lightBackground),
+    );
+    final darkOceanBackground = Theme.of(tester.element(homeScaffold))
+        .scaffoldBackgroundColor;
+
+    final sageButton = find.byKey(const ValueKey('store-action-Sage'));
+    await tester.ensureVisible(sageButton);
+    await tester.pumpAndSettle();
+    await tester.tap(sageButton);
+    await tester.pumpAndSettle();
+    expect(
+      Theme.of(tester.element(homeScaffold)).scaffoldBackgroundColor,
+      isNot(darkOceanBackground),
+    );
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(const SmartTaskApp());
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(homeScaffold)).brightness, Brightness.dark);
+    expect(
+      Theme.of(tester.element(homeScaffold)).scaffoldBackgroundColor,
+      isNot(darkOceanBackground),
+    );
+
+    await tester.tap(find.byTooltip('Account menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Use light mode'));
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(homeScaffold)).brightness, Brightness.light);
+  });
 }
 
 Future<void> _signIn(WidgetTester tester) async {

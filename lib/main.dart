@@ -33,28 +33,28 @@ const _themes = [
     name: 'Sage',
     color: Color(0xFF367B59),
     softColor: Color(0xFFE9F4EC),
-    backgroundColor: Color(0xFFF1F7F1),
+    backgroundColor: Color(0xFFEAF3E9),
     price: 0,
   ),
   SmartTaskTheme(
     name: 'Ocean',
     color: Color(0xFF276678),
     softColor: Color(0xFFE5F3F8),
-    backgroundColor: Color(0xFFF0F7F9),
+    backgroundColor: Color(0xFFE5F1F4),
     price: 10,
   ),
   SmartTaskTheme(
     name: 'Sunset',
     color: Color(0xFFA95742),
     softColor: Color(0xFFFCEAE4),
-    backgroundColor: Color(0xFFFCF4F0),
+    backgroundColor: Color(0xFFF9EAE5),
     price: 20,
   ),
   SmartTaskTheme(
     name: 'Violet',
     color: Color(0xFF6954A1),
     softColor: Color(0xFFEFEAFA),
-    backgroundColor: Color(0xFFF5F2FA),
+    backgroundColor: Color(0xFFEFE9F7),
     price: 30,
   ),
 ];
@@ -447,7 +447,7 @@ class _LocalProfilePageState extends State<LocalProfilePage> {
                   height: 58,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: _ink,
+                      color: _ink,
                     borderRadius: BorderRadius.circular(18),
                   ),
                   child: const Icon(
@@ -645,6 +645,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
   int _points = 0;
   String _taskFilter = 'All';
   String _activeThemeName = 'Sage';
+  bool _isDarkMode = false;
 
   String get _savedDataKey =>
       '$_savedDataKeyPrefix${widget.profile.email.trim().toLowerCase()}';
@@ -652,6 +653,36 @@ class _TaskHomePageState extends State<TaskHomePage> {
   DateTime get _today => DateUtils.dateOnly(DateTime.now());
   SmartTaskTheme get _activeTheme =>
       _themes.firstWhere((theme) => theme.name == _activeThemeName);
+  bool get _isDark => _isDarkMode;
+  Color get _textColor =>
+      _isDark ? const Color(0xFFF2F4F2) : _ink;
+  Color get _secondaryTextColor =>
+      _isDark ? const Color(0xFFB5C0C6) : _muted;
+  Color get _surfaceColor =>
+      _isDark ? const Color(0xFF202C35) : Colors.white;
+  Color get _borderColor =>
+      _isDark ? const Color(0xFF3B4A54) : const Color(0xFFEEF0ED);
+  Color get _themeSoftColor => _isDark
+      ? Color.alphaBlend(
+          _activeTheme.color.withValues(alpha: 0.25),
+          _surfaceColor,
+        )
+      : _activeTheme.softColor;
+  Color get _pageBackgroundColor => _isDark
+      ? Color.alphaBlend(
+          _activeTheme.color.withValues(alpha: 0.2),
+          const Color(0xFF121A20),
+        )
+      : _activeTheme.backgroundColor;
+  Color get _themeAccentColor => _isDark
+      ? Color.lerp(_activeTheme.color, Colors.white, 0.35)!
+      : _activeTheme.color;
+  Color get _onAccentColor => ThemeData.estimateBrightnessForColor(
+        _activeTheme.color,
+      ) ==
+      Brightness.dark
+      ? Colors.white
+      : _ink;
 
   @override
   void initState() {
@@ -703,6 +734,11 @@ class _TaskHomePageState extends State<TaskHomePage> {
       ..clear()
       ..addAll(loadedOwnedThemes);
     _activeThemeName = savedActiveTheme;
+    final savedDarkMode = decoded['darkMode'];
+    if (savedDarkMode != null && savedDarkMode is! bool) {
+      throw const FormatException('Saved appearance setting is invalid.');
+    }
+    _isDarkMode = savedDarkMode as bool? ?? false;
   }
 
   TaskItem _taskFromJson(Object? value) {
@@ -752,6 +788,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
       'points': _points,
       'ownedThemes': _ownedThemes.toList(),
       'activeTheme': _activeThemeName,
+      'darkMode': _isDarkMode,
     });
 
     _saveQueue = _saveQueue
@@ -807,7 +844,10 @@ class _TaskHomePageState extends State<TaskHomePage> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => AddTaskSheet(initialDate: _today),
+      builder: (context) => Theme(
+        data: _appThemeData(Theme.of(this.context)),
+        child: AddTaskSheet(initialDate: _today),
+      ),
     );
     if (task != null && mounted) {
       setState(() {
@@ -862,6 +902,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
       _queueHomeDataSave();
       return;
     }
+
     if (_points < theme.price) return;
 
     setState(() {
@@ -872,6 +913,30 @@ class _TaskHomePageState extends State<TaskHomePage> {
     _queueHomeDataSave();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('${theme.name} theme unlocked and applied')),
+    );
+  }
+
+  void _toggleDarkMode() {
+    setState(() => _isDarkMode = !_isDarkMode);
+    _queueHomeDataSave();
+  }
+
+  ThemeData _appThemeData(ThemeData base) {
+    final brightness = _isDark ? Brightness.dark : Brightness.light;
+    return base.copyWith(
+      brightness: brightness,
+      scaffoldBackgroundColor: _pageBackgroundColor,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: _activeTheme.color,
+        brightness: brightness,
+        surface: _surfaceColor,
+      ),
+      textTheme: base.textTheme.apply(
+        bodyColor: _textColor,
+        displayColor: _textColor,
+      ),
+      dividerColor: _borderColor,
+      cardTheme: CardThemeData(color: _surfaceColor),
     );
   }
 
@@ -905,13 +970,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
     ];
 
     return Theme(
-      data: Theme.of(context).copyWith(
-        scaffoldBackgroundColor: _activeTheme.backgroundColor,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: _activeTheme.color,
-          surface: _activeTheme.backgroundColor,
-        ),
-      ),
+      data: _appThemeData(Theme.of(context)),
       child: Scaffold(
         key: const ValueKey('home-scaffold'),
         body: SafeArea(
@@ -929,8 +988,8 @@ class _TaskHomePageState extends State<TaskHomePage> {
         ),
         floatingActionButton: FloatingActionButton.extended(
           onPressed: _openAddTask,
-          backgroundColor: _ink,
-          foregroundColor: Colors.white,
+          backgroundColor: _activeTheme.color,
+          foregroundColor: _onAccentColor,
           icon: const Icon(Icons.add_rounded),
           label: const Text('New task'),
         ),
@@ -939,8 +998,8 @@ class _TaskHomePageState extends State<TaskHomePage> {
           onDestinationSelected: (index) {
             setState(() => _selectedPage = index);
           },
-          backgroundColor: Colors.white,
-          indicatorColor: _activeTheme.softColor,
+          backgroundColor: _surfaceColor,
+          indicatorColor: _themeSoftColor,
           destinations: const [
             NavigationDestination(
               key: ValueKey('nav-today'),
@@ -984,20 +1043,20 @@ class _TaskHomePageState extends State<TaskHomePage> {
             width: 42,
             height: 42,
             decoration: BoxDecoration(
-              color: _ink,
+              color: _themeAccentColor,
               borderRadius: BorderRadius.circular(14),
             ),
             child: Icon(
               Icons.bolt_rounded,
-              color: _activeTheme.softColor,
+              color: _onAccentColor,
               size: 25,
             ),
           ),
           const SizedBox(width: 11),
-          const Text(
+          Text(
             'SmartTask',
             style: TextStyle(
-              color: _ink,
+              color: _textColor,
               fontSize: 19,
               fontWeight: FontWeight.w800,
               letterSpacing: -0.5,
@@ -1006,8 +1065,8 @@ class _TaskHomePageState extends State<TaskHomePage> {
           const Spacer(),
           Text(
             '$weekday, $month ${now.day}',
-            style: const TextStyle(
-              color: _muted,
+            style: TextStyle(
+              color: _secondaryTextColor,
               fontSize: 13,
               fontWeight: FontWeight.w600,
             ),
@@ -1017,6 +1076,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
             tooltip: 'Account menu',
             onSelected: (value) {
               if (value == 'switchAccount') _signOut();
+              if (value == 'toggleDarkMode') _toggleDarkMode();
             },
             itemBuilder: (context) => [
               PopupMenuItem<String>(
@@ -1026,15 +1086,32 @@ class _TaskHomePageState extends State<TaskHomePage> {
                   children: [
                     Text(
                       widget.profile.name,
-                      style: const TextStyle(
-                        color: _ink,
+                      style: TextStyle(
+                        color: _textColor,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     Text(
                       widget.profile.email,
-                      style: const TextStyle(color: _muted, fontSize: 12),
+                      style: TextStyle(
+                        color: _secondaryTextColor,
+                        fontSize: 12,
+                      ),
                     ),
+                  ],
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'toggleDarkMode',
+                child: Row(
+                  children: [
+                    Icon(
+                      _isDark
+                          ? Icons.light_mode_rounded
+                          : Icons.dark_mode_rounded,
+                    ),
+                    const SizedBox(width: 10),
+                    Text(_isDark ? 'Use light mode' : 'Use dark mode'),
                   ],
                 ),
               ),
@@ -1046,15 +1123,15 @@ class _TaskHomePageState extends State<TaskHomePage> {
             child: Container(
               width: 38,
               height: 38,
-              decoration: const BoxDecoration(
-                color: Color(0xFFEAEDE9),
+              decoration: BoxDecoration(
+                color: _themeSoftColor,
                 shape: BoxShape.circle,
               ),
               child: Center(
                 child: Text(
                   _initials(widget.profile.name),
-                  style: const TextStyle(
-                    color: _ink,
+                  style: TextStyle(
+                    color: _themeAccentColor,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
@@ -1084,26 +1161,26 @@ class _TaskHomePageState extends State<TaskHomePage> {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            color: _ink,
+            color: _textColor,
             fontSize: 27,
             fontWeight: FontWeight.w800,
             letterSpacing: -1,
           ),
         ),
         const SizedBox(height: 5),
-        const Text(
+        Text(
           'A fresh day to make progress.',
-          style: TextStyle(color: _muted, fontSize: 14),
+          style: TextStyle(color: _secondaryTextColor, fontSize: 14),
         ),
         const SizedBox(height: 23),
         _buildDailySummary(),
         const SizedBox(height: 29),
         Row(
           children: [
-            const Text(
+            Text(
               'Today’s tasks',
               style: TextStyle(
-                color: _ink,
+                color: _textColor,
                 fontSize: 19,
                 fontWeight: FontWeight.w800,
                 letterSpacing: -0.4,
@@ -1117,7 +1194,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
               child: Text(
                 'See all',
                 style: TextStyle(
-                  color: _activeTheme.color,
+                  color: _themeAccentColor,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -1146,7 +1223,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
     return Container(
       padding: const EdgeInsets.all(21),
       decoration: BoxDecoration(
-        color: _ink,
+        color: _activeTheme.color,
         borderRadius: BorderRadius.circular(22),
       ),
       child: Row(
@@ -1167,7 +1244,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
                   child: Text(
                     'YOUR DAILY FOCUS',
                     style: TextStyle(
-                      color: _activeTheme.softColor,
+                      color: _themeSoftColor,
                       fontSize: 10,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 1.15,
@@ -1187,7 +1264,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
                 const SizedBox(height: 5),
                 const Text(
                   'Keep the momentum going.',
-                  style: TextStyle(color: Color(0xFFB8C0C7), fontSize: 13),
+                  style: TextStyle(color: Colors.white70, fontSize: 13),
                 ),
               ],
             ),
@@ -1204,7 +1281,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
                   strokeWidth: 7,
                   backgroundColor: Colors.white.withValues(alpha: 0.14),
                   valueColor: AlwaysStoppedAnimation<Color>(
-                    _activeTheme.softColor,
+                    _themeSoftColor,
                   ),
                   strokeCap: StrokeCap.round,
                 ),
@@ -1237,23 +1314,23 @@ class _TaskHomePageState extends State<TaskHomePage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Padding(
-          padding: EdgeInsets.fromLTRB(24, 8, 24, 5),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 5),
           child: Text(
             'Your tasks',
             style: TextStyle(
-              color: _ink,
+              color: _textColor,
               fontSize: 27,
               fontWeight: FontWeight.w800,
               letterSpacing: -1,
             ),
           ),
         ),
-        const Padding(
-          padding: EdgeInsets.fromLTRB(24, 0, 24, 16),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
           child: Text(
             'Keep everything important in one place.',
-            style: TextStyle(color: _muted, fontSize: 14),
+            style: TextStyle(color: _secondaryTextColor, fontSize: 14),
           ),
         ),
         SizedBox(
@@ -1272,14 +1349,14 @@ class _TaskHomePageState extends State<TaskHomePage> {
                 onSelected: (_) => setState(() => _taskFilter = filter),
                 showCheckmark: false,
                 labelStyle: TextStyle(
-                  color: selected ? Colors.white : _muted,
+                  color: selected ? _onAccentColor : _secondaryTextColor,
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
                 ),
-                backgroundColor: Colors.white,
-                selectedColor: _ink,
+                backgroundColor: _surfaceColor,
+                selectedColor: _activeTheme.color,
                 side: BorderSide(
-                  color: selected ? _ink : const Color(0xFFE8EBE7),
+                  color: selected ? _activeTheme.color : _borderColor,
                 ),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(18),
@@ -1314,27 +1391,27 @@ class _TaskHomePageState extends State<TaskHomePage> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 8, 24, 100),
       children: [
-        const Text(
+        Text(
           'Your progress',
           style: TextStyle(
-            color: _ink,
+            color: _textColor,
             fontSize: 27,
             fontWeight: FontWeight.w800,
             letterSpacing: -1,
           ),
         ),
         const SizedBox(height: 5),
-        const Text(
+        Text(
           'Your task stats and earned points at a glance.',
-          style: TextStyle(color: _muted, fontSize: 14),
+          style: TextStyle(color: _secondaryTextColor, fontSize: 14),
         ),
         const SizedBox(height: 23),
         _buildPointsBalance(),
         const SizedBox(height: 23),
-        const Text(
+        Text(
           'Task stats',
           style: TextStyle(
-            color: _ink,
+            color: _textColor,
             fontSize: 18,
             fontWeight: FontWeight.w800,
           ),
@@ -1349,7 +1426,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
         Container(
           padding: const EdgeInsets.all(22),
           decoration: BoxDecoration(
-            color: _activeTheme.softColor,
+            color: _themeSoftColor,
             borderRadius: BorderRadius.circular(22),
           ),
           child: Row(
@@ -1361,7 +1438,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
                     Text(
                       'ALL-TIME COMPLETION',
                       style: TextStyle(
-                        color: _activeTheme.color,
+                        color: _themeAccentColor,
                         fontSize: 10,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 1,
@@ -1370,8 +1447,8 @@ class _TaskHomePageState extends State<TaskHomePage> {
                     const SizedBox(height: 12),
                     Text(
                       '${(rate * 100).round()}%',
-                      style: const TextStyle(
-                        color: _ink,
+                      style: TextStyle(
+                        color: _textColor,
                         fontSize: 38,
                         height: 1,
                         fontWeight: FontWeight.w800,
@@ -1381,24 +1458,27 @@ class _TaskHomePageState extends State<TaskHomePage> {
                     const SizedBox(height: 8),
                     Text(
                       '$completed tasks completed so far',
-                      style: const TextStyle(color: _muted, fontSize: 13),
+                      style: TextStyle(
+                        color: _secondaryTextColor,
+                        fontSize: 13,
+                      ),
                     ),
                   ],
                 ),
               ),
               Icon(
                 Icons.auto_awesome_rounded,
-                color: _activeTheme.color,
+                color: _themeAccentColor,
                 size: 42,
               ),
             ],
           ),
         ),
         const SizedBox(height: 25),
-        const Text(
+        Text(
           'A little reminder',
           style: TextStyle(
-            color: _ink,
+            color: _textColor,
             fontSize: 18,
             fontWeight: FontWeight.w800,
           ),
@@ -1435,7 +1515,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
                   icon: icon,
                   value: value,
                   label: label,
-                  color: _activeTheme.softColor,
+                  color: _themeSoftColor,
                 ),
               ),
           ],
@@ -1449,7 +1529,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
       key: const ValueKey('points-balance'),
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: _ink,
+        color: _activeTheme.color,
         borderRadius: BorderRadius.circular(20),
       ),
       child: Row(
@@ -1458,20 +1538,20 @@ class _TaskHomePageState extends State<TaskHomePage> {
             width: 43,
             height: 43,
             decoration: BoxDecoration(
-              color: _activeTheme.softColor,
+              color: _themeSoftColor,
               shape: BoxShape.circle,
             ),
-            child: Icon(Icons.stars_rounded, color: _activeTheme.color),
+            child: Icon(Icons.stars_rounded, color: _themeAccentColor),
           ),
           const SizedBox(width: 13),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'YOUR POINTS',
-                  style: TextStyle(
-                    color: Color(0xFFB8C0C7),
+                  style: const TextStyle(
+                    color: Colors.white70,
                     fontSize: 10,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 1,
@@ -1494,7 +1574,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
             child: Text(
               'Visit store',
               style: TextStyle(
-                color: _activeTheme.softColor,
+                color: _themeSoftColor,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -1513,7 +1593,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
     return Container(
       padding: const EdgeInsets.all(17),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: _surfaceColor,
         borderRadius: BorderRadius.circular(18),
       ),
       child: Column(
@@ -1523,18 +1603,21 @@ class _TaskHomePageState extends State<TaskHomePage> {
             width: 35,
             height: 35,
             decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            child: Icon(icon, size: 19, color: _activeTheme.color),
+            child: Icon(icon, size: 19, color: _themeAccentColor),
           ),
           const SizedBox(height: 14),
           Text(
             value,
-            style: const TextStyle(
-              color: _ink,
+            style: TextStyle(
+              color: _textColor,
               fontSize: 25,
               fontWeight: FontWeight.w800,
             ),
           ),
-          Text(label, style: const TextStyle(color: _muted, fontSize: 12)),
+          Text(
+            label,
+            style: TextStyle(color: _secondaryTextColor, fontSize: 12),
+          ),
         ],
       ),
     );
@@ -1544,27 +1627,27 @@ class _TaskHomePageState extends State<TaskHomePage> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 8, 24, 100),
       children: [
-        const Text(
+        Text(
           'SmartTask store',
           style: TextStyle(
-            color: _ink,
+            color: _textColor,
             fontSize: 27,
             fontWeight: FontWeight.w800,
             letterSpacing: -1,
           ),
         ),
         const SizedBox(height: 5),
-        const Text(
-          'Spend your points on a fresh look for the app.',
-          style: TextStyle(color: _muted, fontSize: 14),
+        Text(
+          'See each look, then equip one to recolor the whole app.',
+          style: TextStyle(color: _secondaryTextColor, fontSize: 14),
         ),
         const SizedBox(height: 20),
         _buildPointsBalance(),
         const SizedBox(height: 24),
-        const Text(
+        Text(
           'Color themes',
           style: TextStyle(
-            color: _ink,
+            color: _textColor,
             fontSize: 18,
             fontWeight: FontWeight.w800,
           ),
@@ -1586,16 +1669,29 @@ class _TaskHomePageState extends State<TaskHomePage> {
         : canAfford
         ? 'Unlock · ${theme.price} pts'
         : 'Need ${theme.price} pts';
+    final themeSoftColor = _isDark
+        ? Color.alphaBlend(
+            theme.color.withValues(alpha: 0.26),
+            _surfaceColor,
+          )
+        : theme.softColor;
 
     return Container(
       key: ValueKey('store-theme-${theme.name}'),
       margin: const EdgeInsets.only(bottom: 11),
       padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: isActive
+            ? _isDark
+                  ? Color.alphaBlend(
+                      theme.color.withValues(alpha: 0.22),
+                      _surfaceColor,
+                    )
+                  : theme.backgroundColor
+            : _surfaceColor,
         borderRadius: BorderRadius.circular(17),
         border: Border.all(
-          color: isActive ? theme.color : const Color(0xFFEEF0ED),
+          color: isActive ? theme.color : _borderColor,
           width: isActive ? 1.5 : 1,
         ),
       ),
@@ -1605,10 +1701,13 @@ class _TaskHomePageState extends State<TaskHomePage> {
             width: 43,
             height: 43,
             decoration: BoxDecoration(
-              color: theme.softColor,
+              color: theme.color,
               borderRadius: BorderRadius.circular(13),
             ),
-            child: Icon(Icons.palette_outlined, color: theme.color),
+            child: const Icon(
+              Icons.palette_outlined,
+              color: Colors.white,
+            ),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -1617,16 +1716,21 @@ class _TaskHomePageState extends State<TaskHomePage> {
               children: [
                 Text(
                   theme.name,
-                  style: const TextStyle(
-                    color: _ink,
+                  style: TextStyle(
+                    color: _textColor,
                     fontSize: 14,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  theme.price == 0 ? 'The original look' : 'App color theme',
-                  style: const TextStyle(color: _muted, fontSize: 12),
+                  isActive
+                      ? 'Active · background + accents'
+                      : 'Background + accent colors',
+                  style: TextStyle(
+                    color: _secondaryTextColor,
+                    fontSize: 12,
+                  ),
                 ),
               ],
             ),
@@ -1638,8 +1742,8 @@ class _TaskHomePageState extends State<TaskHomePage> {
                 ? null
                 : () => _buyOrApplyTheme(theme),
             style: FilledButton.styleFrom(
-              foregroundColor: theme.color,
-              backgroundColor: theme.softColor,
+              foregroundColor: isActive ? _onAccentColor : theme.color,
+              backgroundColor: isActive ? theme.color : themeSoftColor,
               padding: const EdgeInsets.symmetric(horizontal: 12),
             ),
             child: Text(
@@ -1658,9 +1762,9 @@ class _TaskHomePageState extends State<TaskHomePage> {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 13),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: _surfaceColor,
         borderRadius: BorderRadius.circular(17),
-        border: Border.all(color: const Color(0xFFEEF0ED)),
+        border: Border.all(color: _borderColor),
       ),
       child: Row(
         children: [
@@ -1680,7 +1784,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
                 border: Border.all(
                   color: task.isComplete
                       ? _activeTheme.color
-                      : const Color(0xFFD4DAD5),
+                      : _borderColor,
                   width: 1.6,
                 ),
               ),
@@ -1703,7 +1807,9 @@ class _TaskHomePageState extends State<TaskHomePage> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: task.isComplete ? _muted : _ink,
+                    color: task.isComplete
+                        ? _secondaryTextColor
+                        : _textColor,
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
                     decoration: task.isComplete
@@ -1735,7 +1841,10 @@ class _TaskHomePageState extends State<TaskHomePage> {
                     const SizedBox(width: 8),
                     Text(
                       _taskDateLabel(task.dueDate),
-                      style: const TextStyle(color: _muted, fontSize: 11),
+                      style: TextStyle(
+                        color: _secondaryTextColor,
+                        fontSize: 11,
+                      ),
                     ),
                   ],
                 ),
@@ -1745,8 +1854,8 @@ class _TaskHomePageState extends State<TaskHomePage> {
           const SizedBox(width: 8),
           Text(
             task.time,
-            style: const TextStyle(
-              color: _muted,
+            style: TextStyle(
+              color: _secondaryTextColor,
               fontSize: 11,
               fontWeight: FontWeight.w600,
             ),
@@ -1760,7 +1869,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFFEAF1F7),
+        color: _themeSoftColor,
         borderRadius: BorderRadius.circular(17),
       ),
       child: Row(
@@ -1768,7 +1877,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
         children: [
           Icon(
             Icons.lightbulb_outline_rounded,
-            color: _activeTheme.color,
+            color: _themeAccentColor,
             size: 21,
           ),
           SizedBox(width: 11),
@@ -1779,7 +1888,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
                 Text(
                   'Smart tip',
                   style: TextStyle(
-                    color: _ink,
+                    color: _textColor,
                     fontSize: 13,
                     fontWeight: FontWeight.w800,
                   ),
@@ -1787,7 +1896,11 @@ class _TaskHomePageState extends State<TaskHomePage> {
                 SizedBox(height: 4),
                 Text(
                   'Break big tasks into smaller steps to make them easier to start.',
-                  style: TextStyle(color: _muted, fontSize: 12, height: 1.4),
+                  style: TextStyle(
+                    color: _secondaryTextColor,
+                    fontSize: 12,
+                    height: 1.4,
+                  ),
                 ),
               ],
             ),
@@ -1806,16 +1919,16 @@ class _TaskHomePageState extends State<TaskHomePage> {
             width: 58,
             height: 58,
             decoration: BoxDecoration(
-              color: _activeTheme.softColor,
+              color: _themeSoftColor,
               shape: BoxShape.circle,
             ),
-            child: Icon(Icons.task_alt_rounded, color: _activeTheme.color),
+            child: Icon(Icons.task_alt_rounded, color: _themeAccentColor),
           ),
           const SizedBox(height: 14),
           Text(
             title,
-            style: const TextStyle(
-              color: _ink,
+            style: TextStyle(
+              color: _textColor,
               fontWeight: FontWeight.w800,
               fontSize: 16,
             ),
@@ -1824,7 +1937,7 @@ class _TaskHomePageState extends State<TaskHomePage> {
           Text(
             subtitle,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: _muted, fontSize: 13),
+            style: TextStyle(color: _secondaryTextColor, fontSize: 13),
           ),
         ],
       ),
@@ -1835,13 +1948,13 @@ class _TaskHomePageState extends State<TaskHomePage> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: const Color(0xFFE9F4EC),
+        color: _themeSoftColor,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Text(
         '$count',
         style: TextStyle(
-          color: _activeTheme.color,
+          color: _themeAccentColor,
           fontSize: 11,
           fontWeight: FontWeight.w800,
         ),
@@ -1858,14 +1971,21 @@ class _TaskHomePageState extends State<TaskHomePage> {
   }
 
   (Color, Color) _categoryStyle(String category) {
-    switch (category) {
-      case 'Personal':
-        return (const Color(0xFFFFF1DF), const Color(0xFFAA6C19));
-      case 'Learning':
-        return (const Color(0xFFECE8FA), const Color(0xFF6D56A8));
-      default:
-        return (const Color(0xFFE6F0FA), const Color(0xFF4D7199));
+    final (lightBackground, lightForeground) = switch (category) {
+      'Personal' => (const Color(0xFFFFF1DF), const Color(0xFFAA6C19)),
+      'Learning' => (const Color(0xFFECE8FA), const Color(0xFF6D56A8)),
+      _ => (const Color(0xFFE6F0FA), const Color(0xFF4D7199)),
+    };
+    if (_isDark) {
+      return (
+        Color.alphaBlend(
+          lightForeground.withValues(alpha: 0.24),
+          _surfaceColor,
+        ),
+        Color.lerp(lightForeground, Colors.white, 0.45)!,
+      );
     }
+    return (lightBackground, lightForeground);
   }
 }
 
@@ -1925,8 +2045,8 @@ class _AddTaskSheetState extends State<AddTaskSheet> {
           22,
           MediaQuery.viewInsetsOf(context).bottom + 22,
         ),
-        decoration: const BoxDecoration(
-          color: Colors.white,
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
           borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
         ),
         child: SingleChildScrollView(
@@ -1941,24 +2061,27 @@ class _AddTaskSheetState extends State<AddTaskSheet> {
                     width: 38,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFD9DEDA),
+                      color: Theme.of(context).colorScheme.outlineVariant,
                       borderRadius: BorderRadius.circular(4),
                     ),
                   ),
                 ),
                 const SizedBox(height: 22),
-                const Text(
+                Text(
                   'Create a task',
                   style: TextStyle(
-                    color: _ink,
+                    color: Theme.of(context).colorScheme.onSurface,
                     fontSize: 22,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
                 const SizedBox(height: 4),
-                const Text(
+                Text(
                   'What would you like to get done?',
-                  style: TextStyle(color: _muted, fontSize: 13),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontSize: 13,
+                  ),
                 ),
                 const SizedBox(height: 20),
                 TextFormField(
@@ -1969,7 +2092,7 @@ class _AddTaskSheetState extends State<AddTaskSheet> {
                     labelText: 'Task name',
                     hintText: 'e.g. Plan the weekend',
                     filled: true,
-                    fillColor: _paper,
+                    fillColor: Theme.of(context).colorScheme.surfaceContainerHighest,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(14),
                       borderSide: BorderSide.none,
@@ -1985,7 +2108,7 @@ class _AddTaskSheetState extends State<AddTaskSheet> {
                   decoration: InputDecoration(
                     labelText: 'Category',
                     filled: true,
-                    fillColor: _paper,
+                    fillColor: Theme.of(context).colorScheme.surfaceContainerHighest,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(14),
                       borderSide: BorderSide.none,
@@ -2011,9 +2134,11 @@ class _AddTaskSheetState extends State<AddTaskSheet> {
                     'Due ${_monthName(_dueDate.month)} ${_dueDate.day}, ${_dueDate.year}',
                   ),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: _ink,
+                    foregroundColor: Theme.of(context).colorScheme.primary,
                     minimumSize: const Size.fromHeight(49),
-                    side: const BorderSide(color: Color(0xFFE5E9E5)),
+                    side: BorderSide(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                    ),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
                     ),
@@ -2026,8 +2151,8 @@ class _AddTaskSheetState extends State<AddTaskSheet> {
                   child: FilledButton(
                     onPressed: _saveTask,
                     style: FilledButton.styleFrom(
-                      backgroundColor: _ink,
-                      foregroundColor: Colors.white,
+                      backgroundColor: Theme.of(context).colorScheme.primary,
+                      foregroundColor: Theme.of(context).colorScheme.onPrimary,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14),
                       ),
