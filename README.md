@@ -1,21 +1,7 @@
 # SmartTask
 
-A Flutter task manager starter app for planning your day, tracking tasks, and
+A Vibecoded task manager starter app for planning your day, tracking tasks, and
 seeing your progress.
-
-## Run locally
-
-```sh
-flutter pub get
-flutter run
-```
-
-The Android launcher icon is generated from `icon.ico`. After changing that
-file, regenerate the Android icon images with:
-
-```sh
-dart run flutter_launcher_icons
-```
 
 The project is scaffolded for Android, iOS, and web. It starts with an empty
 task list. Tasks, earned points, unlocked themes, and the active theme are saved
